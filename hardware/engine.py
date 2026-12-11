@@ -22,7 +22,7 @@ class GpioEngine:
             motor.backward(duty)
 
     def drive_all(self, direction, duty):
-        motors = self.motors
+        motors = self.motors.values()
         for motor in motors:
             if direction == "forward":
                 motor.forward(duty)
@@ -58,3 +58,7 @@ class FakeEngine:
             print("[моторы] все стоп")
         else:
             print(f"[мотор {motor_id}] стоп")
+
+    def drive_all(self, direction, duty):
+        for motor_id in self.motor_ids:
+            self.drive(motor_id, direction, duty)

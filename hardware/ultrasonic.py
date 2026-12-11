@@ -10,7 +10,11 @@ class GpioUltrasonic:
 
 
 class FakeUltrasonic:
+
     def __init__(self, trigger=None, echo=None, distance=100):
+
+        self.trigger = trigger
+        self.echo = echo
         self.distance = distance
 
     def distance_cm(self):

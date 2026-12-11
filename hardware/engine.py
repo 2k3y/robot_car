@@ -11,6 +11,7 @@ class GpioEngine:
                 backward=pins["backward"],
                 enable=pins["pwm"]  # на этот пин идёт ШИМ
             )
+        self.motor_ids = list(self.motors.keys())
 
     def drive(self, motor_id, direction, duty):
         """duty от 0.0 до 1.0"""
@@ -40,10 +41,17 @@ class GpioEngine:
 class FakeEngine:
 
     def __init__(self, motors_config):
+        self.motors_config = motors_config
         self.motor_ids = list(motors_config)
 
     def drive(self, motor_id, direction, duty):
-        print(f"[мотор {motor_id}] {direction}, ШИМ {duty:.2f}")
+        print(
+            f"[мотор {motor_id}] {direction}, ШИМ {duty:.2f}"
+        )
+
+    def drive_all(self, direction, duty):
+        for motor_id in self.motor_ids:
+            self.drive(motor_id, direction, duty)
 
     def stop(self, motor_id=None):
         if motor_id is None:

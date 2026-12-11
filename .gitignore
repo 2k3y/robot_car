@@ -223,3 +223,23 @@ __marimo__/
 .streamlit/secrets.toml
 
 .idea
+
+
+
+
+
+# Локальная база данных
+robot_car.db
+robot_car.db-journal
+robot_car.db-shm
+robot_car.db-wal
+
+# Python
+__pycache__/
+*.pyc
+
+# Виртуальное окружение
+.venv/
+
+# Pytest
+.pytest_cache/

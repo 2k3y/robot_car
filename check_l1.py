@@ -7,6 +7,7 @@ from db.database import SessionLocal
 from repositories.component_repository import ComponentRepository
 from services.component_service import ComponentService
 from services.motor_service import MotorService
+from services.movement_service import MovementService
 
 from hardware import create_hardware
 
@@ -42,6 +43,7 @@ def main():
             engine,
             motor_ids=engine.motor_ids
         )
+        movement = MovementService(motors, ultrasonic, servo)
 
         try:
 
@@ -76,6 +78,10 @@ def main():
 
                 time.sleep(1.2)
 
+            print("Все моторы: вперёд 50 % на 2 секунды")
+            movement.start("forward", duty_percent=50, duration_s=2)
+            while movement.is_moving():
+                time.sleep(0.1)
         finally:
 
             # Обязательно останавливаем моторы

@@ -4,73 +4,138 @@ import config
 
 
 class MotorBusyError(Exception):
-    """Мотор уже крутится (для API это 409)."""
+    """Мотор уже крутится."""
 
 
 class MotorService:
-    """L1: крутит один мотор заданное время."""
+    """L1: управляет моторами заданное время."""
 
-    def __init__(self, engine):
+    def __init__(self, engine, motor_ids):
+
         self.engine = engine
-        self.timers = {}  # motor_id -> таймер, который остановит мотор
+        self.motor_ids = tuple(motor_ids)
 
-    def run(self, motor_id, duty_percent, duration_s, direction="forward"):
-        if motor_id not in config.MOTORS:
-            raise KeyError(f"нет мотора {motor_id}")  # 404
-        if not config.MIN_DUTY_PERCENT <= duty_percent <= config.MAX_DUTY_PERCENT:
-            raise ValueError("duty_percent должен быть от 30 до 100")
+        if not self.motor_ids:
+            raise ValueError("В БД не найдены моторы")
+
+        self.timers = {}
+
+    def run(
+        self,
+        motor_id,
+        duty_percent,
+        duration_s,
+        direction="forward"
+    ):
+
+        if motor_id not in self.motor_ids:
+            raise KeyError(f"Нет мотора {motor_id}")
+
+        if not (
+            config.MIN_DUTY_PERCENT
+            <= duty_percent
+            <= config.MAX_DUTY_PERCENT
+        ):
+            raise ValueError(
+                "duty_percent должен быть от 30 до 100"
+            )
+
         if not 0 < duration_s <= config.MAX_DURATION_S:
-            raise ValueError("время больше лимита")  # 400
+            raise ValueError("Время больше лимита")
+
         if direction not in ("forward", "backward"):
-            raise ValueError("direction: forward или backward")
+            raise ValueError(
+                "direction: forward или backward"
+            )
+
         if self.is_running(motor_id):
-            raise MotorBusyError(f"мотор {motor_id} уже крутится")
+            raise MotorBusyError(
+                f"Мотор {motor_id} уже крутится"
+            )
 
-        self.engine.drive(motor_id, direction, duty_percent / 100)
+        self.engine.drive(
+            motor_id,
+            direction,
+            duty_percent / 100
+        )
 
-        # через duration_s секунд мотор остановится сам
-        timer = threading.Timer(duration_s, self._finish, args=[motor_id])
+        timer = threading.Timer(
+            duration_s,
+            self._finish,
+            args=[motor_id]
+        )
+
         timer.daemon = True
         self.timers[motor_id] = timer
         timer.start()
 
-    def run_all(self, duty_percent, duration_s, direction="forward"):
-        #TODO проверка что есть что запускать
-        if not config.MIN_DUTY_PERCENT <= duty_percent <= config.MAX_DUTY_PERCENT:
-            raise ValueError("duty_percent должен быть от 30 до 100")
+    def run_all(
+        self,
+        duty_percent,
+        duration_s,
+        direction="forward"
+    ):
+
+        if not self.motor_ids:
+            raise ValueError("Нет моторов")
+
+        if not (
+            config.MIN_DUTY_PERCENT
+            <= duty_percent
+            <= config.MAX_DUTY_PERCENT
+        ):
+            raise ValueError(
+                "duty_percent должен быть от 30 до 100"
+            )
+
         if not 0 < duration_s <= config.MAX_DURATION_S:
-            raise ValueError("время больше лимита")  # 400
+            raise ValueError("Время больше лимита")
+
         if direction not in ("forward", "backward"):
-            raise ValueError("direction: forward или backward")
+            raise ValueError(
+                "direction: forward или backward"
+            )
+
         if self.is_running():
-            raise MotorBusyError(f"моторы уже крутятся")
+            raise MotorBusyError("Моторы уже крутятся")
 
-        self.engine.drive_all(direction, duty_percent / 100)
+        self.engine.drive_all(
+            direction,
+            duty_percent / 100
+        )
 
-        for motor in config.MOTORS.keys():
-            # через duration_s секунд мотор остановится сам
-            timer = threading.Timer(duration_s, self._finish, args=[motor])
+        for motor_id in self.motor_ids:
+
+            timer = threading.Timer(
+                duration_s,
+                self._finish,
+                args=[motor_id]
+            )
+
             timer.daemon = True
-            self.timers[motor] = timer
+            self.timers[motor_id] = timer
             timer.start()
 
     def stop(self):
-        """Останавливает все моторы."""
+
         for timer in self.timers.values():
             timer.cancel()
+
         self.timers.clear()
         self.engine.stop()
 
     def is_running(self, motor_id=None):
-        """Без motor_id: крутится ли хоть один мотор."""
+
         if motor_id is None:
             return bool(self.timers)
+
         return motor_id in self.timers
 
     def is_running_by_id(self, motor_id):
-        """Проверка крутится ли мотор"""
+
         return motor_id in self.timers
 
     def _finish(self, motor_id):
+
         self.engine.stop(motor_id)
         self.timers.pop(motor_id, None)

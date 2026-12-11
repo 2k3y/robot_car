@@ -22,7 +22,10 @@ class GpioServo:
 
 
 class FakeServo:
+
     def __init__(self, pin=None):
+
+        self.pin = pin
         self.angle = None
 
     def set_angle(self, angle):

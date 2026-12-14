@@ -1,64 +1,43 @@
 class GpioEngine:
-    """Настоящие моторы через gpiozero."""
-
+    """L1: управление H-мостами моторов через gpiozero."""
     def __init__(self, motors_config):
-        from gpiozero import Motor  # импорт тут, чтобы FakeEngine работал без gpiozero
-
+        from gpiozero import DigitalOutputDevice, PWMOutputDevice
         self.motors = {}
-        for motor_id, pins in motors_config.items():
-            self.motors[motor_id] = Motor(
-                forward=pins["forward"],
-                backward=pins["backward"],
-                enable=pins["pwm"]  # на этот пин идёт ШИМ
-            )
-        self.motor_ids = list(self.motors.keys())
+        try:
+            for motor_id, pins in motors_config.items():
+                self.motors[motor_id] = {
+                    'forward': DigitalOutputDevice(pins['forward'], initial_value=False),
+                    'backward': DigitalOutputDevice(pins['backward'], initial_value=False),
+                    'pwm': PWMOutputDevice(pins['pwm'], frequency=100, initial_value=0),
+                }
+        except Exception:
+            self.close()
+            raise
+        self.motor_ids = list(self.motors)
 
     def drive(self, motor_id, direction, duty):
-        """duty от 0.0 до 1.0"""
         motor = self.motors[motor_id]
-        if direction == "forward":
-            motor.forward(duty)
-        else:
-            motor.backward(duty)
-
-    def drive_all(self, direction, duty):
-        motors = self.motors.values()
-        for motor in motors:
-            if direction == "forward":
-                motor.forward(duty)
-            else:
-                motor.backward(duty)
-
-    def stop(self, motor_id=None):
-        """Без motor_id останавливает все моторы."""
-        if motor_id is None:
-            for motor in self.motors.values():
-                motor.stop()
-        else:
-            self.motors[motor_id].stop()
-
-
-class FakeEngine:
-
-    def __init__(self, motors_config):
-        self.motors_config = motors_config
-        self.motor_ids = list(motors_config)
-
-    def drive(self, motor_id, direction, duty):
-        print(
-            f"[мотор {motor_id}] {direction}, ШИМ {duty:.2f}"
-        )
+        motor['pwm'].value = 0
+        motor['forward'].value = direction == 'forward'
+        motor['backward'].value = direction == 'backward'
+        motor['pwm'].value = max(0.0, min(1.0, float(duty)))
 
     def drive_all(self, direction, duty):
         for motor_id in self.motor_ids:
             self.drive(motor_id, direction, duty)
 
     def stop(self, motor_id=None):
-        if motor_id is None:
-            print("[моторы] все стоп")
-        else:
-            print(f"[мотор {motor_id}] стоп")
+        ids = self.motor_ids if motor_id is None else [motor_id]
+        for current_id in ids:
+            motor = self.motors.get(current_id)
+            if motor is None:
+                continue
+            motor['pwm'].off(); motor['forward'].off(); motor['backward'].off()
 
-    def drive_all(self, direction, duty):
-        for motor_id in self.motor_ids:
-            self.drive(motor_id, direction, duty)
+    def close(self):
+        for motor in self.motors.values():
+            for device in motor.values():
+                try:
+                    device.off(); device.close()
+                except Exception:
+                    pass

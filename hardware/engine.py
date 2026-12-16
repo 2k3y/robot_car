@@ -2,6 +2,7 @@ class GpioEngine:
     """Настоящие моторы через gpiozero."""
 
     def __init__(self, motors_config):
+        self.motors_config = motors_config
         from gpiozero import Motor  # импорт тут, чтобы FakeEngine работал без gpiozero
 
         self.motors = {}
@@ -37,6 +38,21 @@ class GpioEngine:
         else:
             self.motors[motor_id].stop()
 
+    #Метод для кручения моторов одной стороны
+    def drive_side(self, side, direction, duty):
+        found = False
+        for motor_id, pins in self.motors_config.items():
+            if pins["side"] != side:
+                continue
+            self.drive(motor_id, direction, duty)
+            found = True
+
+        if not found:
+            raise ValueError(f"Нет моторов со стороной {side}")
+
+
+
+
 
 class FakeEngine:
 
@@ -59,6 +75,13 @@ class FakeEngine:
         else:
             print(f"[мотор {motor_id}] стоп")
 
-    def drive_all(self, direction, duty):
-        for motor_id in self.motor_ids:
+    def drive_side(self, side, direction, duty):
+        found = False
+        for motor_id, pins in self.motors_config.items():
+            if pins["side"] != side:
+                continue
             self.drive(motor_id, direction, duty)
+            found = True
+
+        if not found:
+            raise ValueError(f"Нет моторов со стороной {side}")

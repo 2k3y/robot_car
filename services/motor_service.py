@@ -139,3 +139,15 @@ class MotorService:
 
         self.engine.stop(motor_id)
         self.timers.pop(motor_id, None)
+
+    #Метод для установки безопасного шима
+    def set_side_duty(self, side, duty_percent, direction="forward"):
+        if side not in ("left", "right"):
+            raise ValueError("Сторона только left или right")
+
+        if direction not in ("forward", "backward"):
+            raise ValueError("Направление только forward или backward")
+
+        duty_percent = max(config.MIN_DUTY_PERCENT, min(duty_percent, config.MAX_DUTY_PERCENT))
+        self.engine.drive_side(side, direction, duty_percent/100)
+        return duty_percent

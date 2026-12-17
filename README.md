@@ -5,6 +5,8 @@
 ## Установка
 
 ```bash
+git clone https://github.com/2k3y/robot_car.git
+cd robot_car
 python -m venv .venv
 .venv\Scripts\activate          # на Raspberry Pi: source .venv/bin/activate
 pip install -r requirements.txt
@@ -28,7 +30,9 @@ python seed_fastapi_db.py
 
 Если база API создана старой версией без миграций (`alembic upgrade head` пишет `table ... already exists`), в папке `fastapi` сначала выполните `alembic stamp 3c8caa56f009`, потом `alembic upgrade head`.
 
-## Запуск API (на Raspberry Pi)
+## Запуск на машинке (Raspberry Pi)
+
+Сервер управления:
 
 ```bash
 cd fastapi
@@ -36,6 +40,14 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 Все запросы описаны на странице `http://<адрес Pi>:8000/docs`.
+
+Езда вдоль стены без сервера (сам сервер при этом должен быть остановлен, иначе обе программы займут одни и те же пины):
+
+```bash
+python run_wall_follow.py --duration 10
+```
+
+Перед первой поездкой поднимите колёса и проверьте, что датчик поворачивается влево. Если он смотрит вправо, поставьте в `config.py` `SERVO_WALL_ANGLE = SERVO_MIN_ANGLE`.
 
 ## Езда вдоль стены
 

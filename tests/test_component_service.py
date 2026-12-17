@@ -192,29 +192,12 @@ def add_robot_components(component_service):
         )
     )
 
-def test_hardware_factory_uses_database(component_service):
-
-    from hardware import create_hardware
-
-    # Заполняем временную БД.
+def test_hardware_config_uses_database(component_service):
     add_robot_components(component_service)
-
-    # Создаём Fake-оборудование из данных БД.
-    engine, ultrasonic, servo = create_hardware(
-        fake=True,
-        component_service=component_service
-    )
-
-    # Проверяем моторы.
-    assert engine.motor_ids == [1, 2, 3, 4]
-
-    assert engine.motors_config[1]["forward"] == 23
-    assert engine.motors_config[1]["backward"] == 22
-    assert engine.motors_config[1]["pwm"] == 1
-
-    # Проверяем ультразвуковой датчик.
-    assert ultrasonic.trigger == 14
-    assert ultrasonic.echo == 4
-
-    # Проверяем сервопривод.
-    assert servo.pin == 5
+    motors, ultrasonic, servo = component_service.get_hardware_configs()
+    assert sorted(motors) == [1, 2, 3, 4]
+    assert motors[1]["forward"] == 23
+    assert motors[1]["backward"] == 22
+    assert motors[1]["pwm"] == 1
+    assert ultrasonic == {"trigger": 14, "echo": 4}
+    assert servo == {"pin": 5}

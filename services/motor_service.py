@@ -82,9 +82,6 @@ class MotorService:
         with self._lock:
             return bool(self.timers) if motor_id is None else motor_id in self.timers
 
-    def is_running_by_id(self, motor_id):
-        return self.is_running(motor_id)
-
     # Безопасный ШИМ одной стороны (без таймера): кламп в MIN..MAX_DUTY_PERCENT
     def set_side_duty(self, side, duty_percent, direction='forward'):
         if side not in ('left', 'right'):

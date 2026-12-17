@@ -6,7 +6,6 @@ from pathlib import Path
 
 import config
 from control.model import control, delta_to_duty, estimate_psi, predict
-from models.car import Car
 from models.movement import Movement
 from services.motor_service import MotorBusyError
 from services.run_logger import RunLogger

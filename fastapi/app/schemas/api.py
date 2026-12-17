@@ -11,6 +11,8 @@ class MovementCreate(BaseModel):
     def one_target(self):
         if (self.distance_m is None) == (self.duration_s is None): raise ValueError('Укажите ровно одно: distance_m или duration_s')
         return self
+class FollowWallCreate(BaseModel):
+    duration_s: float  # проверяет сервис: <=0 или >MAX_DURATION_S -> 400
 class MovementOut(BaseModel):
     id:int; car_id:int; direction:str; speed:float; target_distance:float|None
     target_duration:float|None; actual_duration:float|None; status:str; stop_reason:str|None; created_at:datetime

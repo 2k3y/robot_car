@@ -1,7 +1,15 @@
+import logging
 import threading, time
+from datetime import datetime
+from pathlib import Path
 import config
+from control.model import control, delta_to_duty, estimate_psi, predict
 from models.movement import Movement
+from services.run_logger import RunLogger
 from models.car import Car
+
+logger = logging.getLogger(__name__)
+LOG_DIR = Path(__file__).resolve().parents[1] / 'logs'
 
 class MovementBusyError(Exception): pass
 class ObstacleTooCloseError(Exception): pass
@@ -16,6 +24,9 @@ class MovementService:
         self.session_factory = session_factory
         self._thread = None; self._stop_requested = threading.Event(); self._lock = threading.RLock()
         self._current_id = None; self._status = 'IDLE'; self._started = None
+        # Езда вдоль стены: лог, подмена sleep/часов в тестах, лок «стоп vs ШИМ»
+        self.log_dir = LOG_DIR; self.last_log_path = None
+        self._sleep = time.sleep; self._clock = time.monotonic; self._pwm_lock = threading.Lock()
 
     def start(self, direction, angular_speed, distance_m=None, duration_s=None):
         with self._lock:
@@ -56,9 +67,11 @@ class MovementService:
             return movement
 
     def stop(self):
+        # Под локом: поток не подаст ШИМ после этой точки
+        with self._pwm_lock:
+            self._stop_requested.set()
         # Не освобождаем состояние до завершения watcher: иначе новая команда
         # могла бы стартовать, пока старый watcher ещё выполняет finally.
-        self._stop_requested.set()
         self.motor_service.stop()
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
@@ -87,3 +100,110 @@ class MovementService:
                 if self._current_id == movement_id:
                     self.repository.finish(movement_id, status, reason, elapsed)
                     self._current_id=None; self._status = 'ERROR' if status == 'FAILED' else 'IDLE'
+
+    # ---------- L2: езда вдоль стены (стена слева) ----------
+
+    def start_follow_wall(self, duration_s):
+        """Ехать вдоль стены duration_s секунд в отдельном потоке."""
+        with self._lock:
+            if self.status() == 'MOVING':
+                raise MovementBusyError('Машинка уже едет')
+            if not 0 < duration_s <= config.MAX_DURATION_S:
+                raise ValueError(f'duration_s должен быть больше 0 и не более {config.MAX_DURATION_S}')
+            car = self.car_repository.get()
+            self._turn_sensor_to_wall()
+            run_log = self._open_wall_log()
+            try:
+                movement = self.repository.create(Movement(
+                    car_id=car.id, direction='forward', speed=config.MODEL_V_CM_S / 100,
+                    target_distance=None, target_duration=duration_s, status='RUNNING'))
+            except Exception:
+                run_log.close()
+                raise
+            self._current_id = movement.id; self._status = 'MOVING'
+            self._started = self._clock(); self._stop_requested = threading.Event()
+            self._thread = threading.Thread(
+                target=self._follow_wall,
+                args=(movement.id, duration_s, self._stop_requested, run_log),
+                daemon=True,
+            )
+            self._thread.start()
+            return movement
+
+    def _turn_sensor_to_wall(self):
+        self.servo.set_angle(config.SERVO_WALL_ANGLE)
+        self._sleep(config.SERVO_SETTLE_S)
+        self.servo.detach()
+
+    def _open_wall_log(self):
+        path = Path(self.log_dir) / f"wall_{datetime.now():%Y%m%d_%H%M%S}.csv"
+        run_log = RunLogger(path)
+        self.last_log_path = path
+        return run_log
+
+    def _follow_wall(self, movement_id, duration_s, stop_event, run_log):
+        started = self._clock()
+        status, reason = 'DONE', 'COMPLETED'
+        try:
+            status, reason = self._wall_loop(started, duration_s, stop_event, run_log)
+        except Exception:  # любая ошибка: стоп и FAILED, трейс в лог
+            logger.exception('Ошибка в цикле езды вдоль стены')
+            status, reason = 'FAILED', 'ERROR'
+        finally:
+            self.motor_service.stop()
+            run_log.close()
+            self._finish_movement(movement_id, status, reason, self._clock() - started)
+
+    def _wall_loop(self, started, duration_s, stop_event, run_log):
+        """Цикл с шагом MODEL_T_S. Возвращает (status, stop_reason)."""
+        k, d_prev = 0, None
+        while True:
+            step_started = self._clock()
+            t_s = step_started - started
+            if t_s >= duration_s:
+                return 'DONE', 'COMPLETED'
+            if stop_event.is_set():
+                return 'STOPPED', 'USER'
+            d = self.ultrasonic.distance_cm()
+            if not config.WALL_MIN_CM <= d <= config.WALL_MAX_CM:
+                logger.warning('Стена потеряна: %.1f см (допустимо %s..%s), стоп',
+                               d, config.WALL_MIN_CM, config.WALL_MAX_CM)
+                return 'STOPPED', 'WALL_LOST'
+            e, psi, delta = self._wall_command(d, d_prev)
+            duties = self._apply_wall_duty(delta, stop_event)
+            if duties is None:
+                return 'STOPPED', 'USER'
+            e_pred, _ = predict(e, psi, delta)
+            change = 0.0 if d_prev is None else d - d_prev
+            run_log.log(k, t_s, d, e, change, psi, delta, e_pred, *duties)
+            k, d_prev = k + 1, d
+            self._wait_step(step_started)
+
+    def _wall_command(self, d, d_prev):
+        """Ошибка, курс и команда поворота по замеру. На первом шаге курс 0."""
+        e = d - config.WALL_TARGET_CM
+        psi = 0.0 if d_prev is None else estimate_psi(d, d_prev)
+        return e, psi, control(e, psi)
+
+    def _apply_wall_duty(self, delta, stop_event):
+        """Подать ШИМ сторон; None, если уже нажали стоп."""
+        left, right = delta_to_duty(delta)
+        with self._pwm_lock:
+            if stop_event.is_set():
+                return None
+            left = self.motor_service.set_side_duty('left', left)
+            right = self.motor_service.set_side_duty('right', right)
+        return left, right
+
+    def _wait_step(self, step_started):
+        """Период считаем от начала шага."""
+        remaining = config.MODEL_T_S - (self._clock() - step_started)
+        if remaining > 0:
+            self._sleep(remaining)
+
+    def _finish_movement(self, movement_id, status, reason, elapsed):
+        with self._lock:
+            if self._current_id == movement_id:
+                self.repository.finish(movement_id, status, reason, elapsed)
+                self._current_id = None
+                self._status = 'ERROR' if status == 'FAILED' else 'IDLE'

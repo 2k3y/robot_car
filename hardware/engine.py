@@ -52,8 +52,6 @@ class GpioEngine:
 
 
 
-
-
 class FakeEngine:
 
     def __init__(self, motors_config):

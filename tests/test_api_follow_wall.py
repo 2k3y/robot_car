@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fastapi"))
 from app.dependencies.runtime import get_runtime
-from app.routers import movements
+from app.routers import hardware, movements
 
 from services.movement_service import MovementBusyError
 
@@ -76,3 +76,21 @@ def test_last_log(tmp_path):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/csv")
     assert response.text.startswith("k,t_s")
+
+
+def test_motors_apply_busy_during_movement():
+    runtime = SimpleNamespace(
+        movement=SimpleNamespace(status=lambda: "MOVING"),
+        motor=SimpleNamespace(motor_ids=(1, 2, 3, 4)),
+        settings_store=SimpleNamespace(
+            all=lambda: {
+                1: {"duty_percent": 50, "duration_s": 1, "direction": "forward"}
+            }
+        ),
+    )
+    app = FastAPI()
+    app.include_router(hardware.router)
+    app.dependency_overrides[get_runtime] = lambda: runtime
+    response = TestClient(app).post("/motors/apply")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "MOTOR_BUSY"

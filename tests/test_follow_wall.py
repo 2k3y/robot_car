@@ -13,7 +13,7 @@ from repositories.calibration_repository import CalibrationRepository
 from repositories.car_repository import CarRepository
 from repositories.movement_repository import MovementRepository
 from services.calibration_service import CalibrationService
-from services.motor_service import MotorService
+from services.motor_service import MotorBusyError, MotorService
 from services.movement_service import MovementBusyError, MovementService
 
 
@@ -141,3 +141,27 @@ def test_bad_duration(make_movement, duration):
     service, _ = make_movement(FakeUltrasonic(distance=25))
     with pytest.raises(ValueError):
         service.start_follow_wall(duration)
+
+
+def test_motor_busy_when_motors_running(make_movement):
+    service, _ = make_movement(FakeUltrasonic(distance=25))
+    service.motor_service.run_all(50, 5)
+    try:
+        with pytest.raises(MotorBusyError):
+            service.start_follow_wall(5)
+    finally:
+        service.motor_service.stop()
+
+
+class BrokenUltrasonic:
+    def distance_cm(self):
+        raise OSError("датчик отвалился")
+
+
+def test_sensor_error_fails_movement(make_movement, engine):
+    service, _ = make_movement(BrokenUltrasonic())
+    result = run_to_end(service, 5)
+    assert (result.status, result.stop_reason) == ("FAILED", "ERROR")
+    assert service.status() == "ERROR"
+    assert engine.calls[-1] == ("stop", None)
+    assert SpyLogger.instances[0].file.closed

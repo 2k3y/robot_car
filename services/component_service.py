@@ -4,7 +4,6 @@
 import config
 from models.component import Component
 
-
 PIN_FIELDS = (
     "pin_forward",
     "pin_backward",

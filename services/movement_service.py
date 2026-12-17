@@ -1,12 +1,15 @@
 import logging
-import threading, time
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
+
 import config
 from control.model import control, delta_to_duty, estimate_psi, predict
-from models.movement import Movement
-from services.run_logger import RunLogger
 from models.car import Car
+from models.movement import Movement
+from services.motor_service import MotorBusyError
+from services.run_logger import RunLogger
 
 logger = logging.getLogger(__name__)
 LOG_DIR = Path(__file__).resolve().parents[1] / 'logs'
@@ -108,11 +111,14 @@ class MovementService:
         with self._lock:
             if self.status() == 'MOVING':
                 raise MovementBusyError('Машинка уже едет')
+            if self.motor_service.is_running():
+                raise MotorBusyError('Моторы уже крутятся')
             if not 0 < duration_s <= config.MAX_DURATION_S:
                 raise ValueError(f'duration_s должен быть больше 0 и не более {config.MAX_DURATION_S}')
             car = self.car_repository.get()
             self._turn_sensor_to_wall()
-            run_log = self._open_wall_log()
+            path = self._new_wall_log_path()
+            run_log = RunLogger(path)
             try:
                 movement = self.repository.create(Movement(
                     car_id=car.id, direction='forward', speed=config.MODEL_V_CM_S / 100,
@@ -120,6 +126,7 @@ class MovementService:
             except Exception:
                 run_log.close()
                 raise
+            self.last_log_path = path
             self._current_id = movement.id; self._status = 'MOVING'
             self._started = self._clock(); self._stop_requested = threading.Event()
             self._thread = threading.Thread(
@@ -135,11 +142,10 @@ class MovementService:
         self._sleep(config.SERVO_SETTLE_S)
         self.servo.detach()
 
-    def _open_wall_log(self):
-        path = Path(self.log_dir) / f"wall_{datetime.now():%Y%m%d_%H%M%S}.csv"
-        run_log = RunLogger(path)
-        self.last_log_path = path
-        return run_log
+    def _new_wall_log_path(self):
+        # Миллисекунды в имени: два заезда в одну секунду не перезапишут друг друга
+        now = datetime.now()
+        return Path(self.log_dir) / f"wall_{now:%Y%m%d_%H%M%S}_{now.microsecond // 1000:03d}.csv"
 
     def _follow_wall(self, movement_id, duration_s, stop_event, run_log):
         started = self._clock()
@@ -150,9 +156,22 @@ class MovementService:
             logger.exception('Ошибка в цикле езды вдоль стены')
             status, reason = 'FAILED', 'ERROR'
         finally:
+            self._finish_wall_run(movement_id, status, reason, self._clock() - started, run_log)
+
+    def _finish_wall_run(self, movement_id, status, reason, elapsed, run_log):
+        """Каждый шаг отдельно: сбой одного не мешает остальным."""
+        try:
             self.motor_service.stop()
+        except Exception:
+            logger.exception('Не удалось остановить моторы после езды вдоль стены')
+        try:
             run_log.close()
-            self._finish_movement(movement_id, status, reason, self._clock() - started)
+        except Exception:
+            logger.exception('Не удалось закрыть лог езды вдоль стены')
+        try:
+            self._finish_movement(movement_id, status, reason, elapsed)
+        except Exception:
+            logger.exception('Не удалось записать итог езды вдоль стены')
 
     def _wall_loop(self, started, duration_s, stop_event, run_log):
         """Цикл с шагом MODEL_T_S. Возвращает (status, stop_reason)."""

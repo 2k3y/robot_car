@@ -1,6 +1,7 @@
 #TODO: здесь реализовать CRUD для компонентов котоыре лежат в конфиге сейчас.
 #TODO: а по факту они должны тянуться из бд и тут должны быть методы которые вызывают слой DAO и изменяют параметры
 
+import config
 from models.component import Component
 
 
@@ -41,6 +42,19 @@ class ComponentValidationError(ValueError):
 
 class PinAlreadyInUseError(ValueError):
     pass
+
+
+def _motor_side(motor: Component) -> str:
+    """Сторона мотора (left/right): в БД её нет, берём из config.MOTORS по id.
+
+    id моторов в БД совпадают с ключами config.MOTORS (db/seed.py, fastapi/seed_fastapi_db.py).
+    """
+    pins = config.MOTORS.get(motor.id)
+    if pins is None or pins.get("side") not in ("left", "right"):
+        raise ComponentValidationError(
+            f"Мотор {motor.id} ({motor.name}): нет стороны left/right в config.MOTORS"
+        )
+    return str(pins["side"])
 
 
 class ComponentService:
@@ -224,6 +238,7 @@ class ComponentService:
                 "forward": motor.pin_forward,
                 "backward": motor.pin_backward,
                 "pwm": motor.pin_pwm,
+                "side": _motor_side(motor),
             }
 
         servo = servos[0]

@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from app.dependencies.runtime import get_session, get_runtime
-from app.schemas.api import MovementCreate, MovementOut
+from app.schemas.api import FollowWallCreate, MovementCreate, MovementOut
 from services.movement_service import MovementBusyError, ObstacleTooCloseError, CalibrationUnavailableError
 from services.motor_service import MotorBusyError
 
@@ -22,6 +23,21 @@ def create_movement(payload:MovementCreate, request:Request, session:Session=Dep
     except (ValueError,LookupError) as e: raise HTTPException(400,str(e))
     if idempotency_key: request.app.state.idempotency[('movement',idempotency_key)]=result.id
     return result
+
+@router.post('/movements/follow-wall', response_model=MovementOut, status_code=status.HTTP_202_ACCEPTED)
+def follow_wall(payload: FollowWallCreate, runtime=Depends(get_runtime)):
+    """Ехать вдоль стены слева duration_s секунд."""
+    try:
+        return runtime.movement.start_follow_wall(payload.duration_s)
+    except (MovementBusyError, MotorBusyError) as e: raise HTTPException(409, str(e))
+    except (ValueError, LookupError) as e: raise HTTPException(400, str(e))
+
+@router.get('/movements/follow-wall/last-log')
+def follow_wall_last_log(runtime=Depends(get_runtime)):
+    """CSV последнего заезда вдоль стены."""
+    path = runtime.movement.last_log_path
+    if path is None or not path.is_file(): raise HTTPException(404, 'Лога езды вдоль стены ещё нет')
+    return FileResponse(path, media_type='text/csv', filename=path.name)
 
 @router.post('/movements/stop')
 def stop_movement(runtime=Depends(get_runtime)):

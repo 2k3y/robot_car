@@ -1,33 +1,49 @@
-#TODO: здесь реализовать CRUD для компонентов котоыре лежат в конфиге сейчас.
-#TODO: а по факту они должны тянуться из бд и тут должны быть методы которые вызывают слой DAO и изменяют параметры
+from datetime import datetime, timezone
 
 import config
-from models.component import Component
+from models.component import BaseEntity
+from models.motor import Motor
+from models.sensor import Sensor
+from models.servo import Servo
 
-PIN_FIELDS = (
-    "pin_forward",
-    "pin_backward",
-    "pin_pwm",
-    "pin_trig",
-    "pin_echo",
-    "pin_servo",
-)
 
-FIELDS_BY_TYPE = {
-    "motor": {"pin_forward", "pin_backward", "pin_pwm"},
-    "servo": {"pin_servo"},
-    "sensor": {"pin_trig", "pin_echo"},
+COMPONENT_FIELDS = {
+    Motor: {
+        "pin_forward",
+        "pin_backward",
+        "pin_pwm",
+    },
+
+    Servo: {
+        "pin_servo",
+    },
+
+    Sensor: {
+        "pin_trig",
+        "pin_echo",
+    },
 }
 
-UPDATE_FIELDS = {
-    "name",
-    "pin_forward",
-    "pin_backward",
-    "pin_pwm",
-    "pin_trig",
-    "pin_echo",
-    "pin_servo",
-    "min_interval_ms",
+
+UPDATE_FIELDS_BY_CLASS = {
+    Motor: {
+        "name",
+        "pin_forward",
+        "pin_backward",
+        "pin_pwm",
+    },
+
+    Servo: {
+        "name",
+        "pin_servo",
+    },
+
+    Sensor: {
+        "name",
+        "pin_trig",
+        "pin_echo",
+        "min_interval_ms",
+    },
 }
 
 
@@ -43,7 +59,7 @@ class PinAlreadyInUseError(ValueError):
     pass
 
 
-def _motor_side(motor: Component) -> str:
+def _motor_side(motor: Motor) -> str:
     """Сторона мотора (left/right): в БД её нет, берём из config.MOTORS по id.
 
     id моторов в БД совпадают с ключами config.MOTORS (db/seed.py, fastapi/seed_fastapi_db.py).
@@ -57,21 +73,19 @@ def _motor_side(motor: Component) -> str:
 
 
 class ComponentService:
-    """Сервис для управления компонентами машинки."""
+    """
+    CRUD, валидация и подготовка конфигурации GPIO из БД.
+    """
 
     def __init__(self, repository):
         self.repository = repository
 
-    def add(self, component: Component) -> Component:
-        """Добавить компонент."""
-
+    def add(self, component: BaseEntity) -> BaseEntity:
         self._validate(component)
 
         return self.repository.add(component)
 
-    def get(self, component_id: int) -> Component:
-        """Получить компонент по ID."""
-
+    def get(self, component_id: int) -> BaseEntity:
         component = self.repository.get(component_id)
 
         if component is None:
@@ -81,34 +95,51 @@ class ComponentService:
 
         return component
 
-    def list(self) -> list[Component]:
-        """Получить все компоненты."""
-
+    def list(self) -> list[BaseEntity]:
         return self.repository.list()
 
-    def update(self, component_id: int, **changes) -> Component:
-        """Изменить параметры компонента."""
-
+    def update(self, component_id: int, **changes) -> BaseEntity:
         component = self.get(component_id)
 
-        for field in changes:
-            if field not in UPDATE_FIELDS:
-                raise ComponentValidationError(
-                    f"Нельзя изменять поле: {field}"
-                )
+        allowed_fields = UPDATE_FIELDS_BY_CLASS.get(type(component))
+
+        if allowed_fields is None:
+            raise ComponentValidationError(
+                f"Не поддерживается тип компонента: {component.type}"
+            )
+
+        changed = False
 
         for field, value in changes.items():
+
+            if field not in allowed_fields:
+
+                # Совместимость со старым PATCH DTO:
+                # посторонние поля со значением None игнорируются.
+                if value is None:
+                    continue
+
+                raise ComponentValidationError(
+                    f"Поле {field} не поддерживается "
+                    f"компонентом типа {component.type}"
+                )
+
             setattr(component, field, value)
+            changed = True
 
         self._validate(
             component,
-            exclude_id=component_id
+            exclude_id=component_id,
         )
+
+        # При наследовании SQLAlchemy обновление пина может затронуть
+        # только дочернюю таблицу. Поэтому updated_at обновляем явно.
+        if changed:
+            component.updated_at = datetime.now(timezone.utc)
 
         return self.repository.update(component)
 
     def delete(self, component_id: int) -> bool:
-        """Удалить компонент."""
 
         if self.repository.get(component_id) is None:
             raise ComponentNotFoundError(
@@ -119,14 +150,19 @@ class ComponentService:
 
     def _validate(
         self,
-        component: Component,
-        exclude_id: int | None = None
-    ):
-        """Проверить параметры компонента и занятость пинов."""
+        component: BaseEntity,
+        exclude_id: int | None = None,
+    ) -> None:
+        """
+        Проверить тип, обязательные параметры
+        и глобальную уникальность GPIO.
+        """
 
-        if component.type not in FIELDS_BY_TYPE:
+        component_class = type(component)
+
+        if component_class not in COMPONENT_FIELDS:
             raise ComponentValidationError(
-                "Тип должен быть motor, servo или sensor"
+                "Поддерживаются только Motor, Servo и Sensor"
             )
 
         if not component.name or not component.name.strip():
@@ -134,81 +170,87 @@ class ComponentService:
                 "Название компонента не может быть пустым"
             )
 
-        required_fields = FIELDS_BY_TYPE[component.type]
+        required_fields = COMPONENT_FIELDS[component_class]
 
+        # Проверяем обязательные характеристики.
         for field in required_fields:
+
             if getattr(component, field) is None:
                 raise ComponentValidationError(
                     f"Для {component.type} необходимо заполнить {field}"
                 )
 
-        for field in PIN_FIELDS:
-            value = getattr(component, field)
+        # Получаем только GPIO конкретного типа.
+        pins = list(component.gpio_pins())
 
-            if value is not None:
-                if type(value) is not int or value < 0:
-                    raise ComponentValidationError(
-                        f"{field} должен быть неотрицательным целым числом"
-                    )
+        # Проверяем корректность GPIO.
+        for pin in pins:
 
-                if field not in required_fields:
-                    raise ComponentValidationError(
-                        f"Поле {field} не используется для {component.type}"
-                    )
+            if type(pin) is not int or pin < 0:
+                raise ComponentValidationError(
+                    "GPIO должен быть неотрицательным целым числом"
+                )
 
-        # Проверяем, что один компонент не использует
-        # один и тот же GPIO для двух разных сигналов.
-        pins = [
-            getattr(component, field)
-            for field in PIN_FIELDS
-            if getattr(component, field) is not None
-        ]
-
+        # Один компонент не может использовать один GPIO
+        # для нескольких разных сигналов.
         if len(pins) != len(set(pins)):
             raise PinAlreadyInUseError(
                 "Один GPIO назначен нескольким сигналам компонента"
             )
 
-        # Проверяем, не занят ли пин другим компонентом.
+        # Проверяем пересечение с другими компонентами.
         for existing in self.repository.list():
 
             if existing.id == exclude_id:
                 continue
 
-            existing_pins = {
-                getattr(existing, field)
-                for field in PIN_FIELDS
-                if getattr(existing, field) is not None
-            }
-
-            intersection = set(pins) & existing_pins
+            intersection = (
+                set(pins) & set(existing.gpio_pins())
+            )
 
             if intersection:
                 raise PinAlreadyInUseError(
                     f"GPIO {sorted(intersection)} уже используется"
                 )
 
-        if component.min_interval_ms is not None:
-            if component.min_interval_ms <= 0:
+        # Специальная проверка датчика.
+        if isinstance(component, Sensor):
+
+            if component.min_interval_ms is None:
+                component.min_interval_ms = 60
+
+            elif component.min_interval_ms <= 0:
                 raise ComponentValidationError(
                     "min_interval_ms должен быть больше нуля"
                 )
 
     def get_hardware_configs(self):
         """
-        Подготовить конфигурации моторов, серво
-        и датчика из записей БД.
+        Вернуть тот же контракт, который ожидает hardware.create_hardware().
         """
 
         components = self.repository.list()
 
         motors = sorted(
-            (c for c in components if c.type == "motor"),
-            key=lambda c: c.id
+            (
+                component
+                for component in components
+                if isinstance(component, Motor)
+            ),
+            key=lambda component: component.id,
         )
 
-        servos = [c for c in components if c.type == "servo"]
-        sensors = [c for c in components if c.type == "sensor"]
+        servos = [
+            component
+            for component in components
+            if isinstance(component, Servo)
+        ]
+
+        sensors = [
+            component
+            for component in components
+            if isinstance(component, Sensor)
+        ]
 
         if not motors:
             raise ComponentValidationError(
@@ -220,28 +262,19 @@ class ComponentService:
                 "В БД должен быть один серво и один датчик"
             )
 
-        motor_config = {}
-
-        for motor in motors:
-
-            if any(
-                getattr(motor, field) is None
-                for field in FIELDS_BY_TYPE["motor"]
-            ):
-                raise ComponentValidationError(
-                    f"Не заполнены пины мотора {motor.name}"
-                )
-
-            motor_config[motor.id] = {
+        motor_config = {
+            motor.id: {
                 "name": motor.name,
                 "forward": motor.pin_forward,
                 "backward": motor.pin_backward,
                 "pwm": motor.pin_pwm,
                 "side": _motor_side(motor),
             }
+            for motor in motors
+        }
 
-        servo = servos[0]
         sensor = sensors[0]
+        servo = servos[0]
 
         ultrasonic_config = {
             "trigger": sensor.pin_trig,
@@ -252,4 +285,8 @@ class ComponentService:
             "pin": servo.pin_servo,
         }
 
-        return motor_config, ultrasonic_config, servo_config
+        return (
+            motor_config,
+            ultrasonic_config,
+            servo_config,
+        )

@@ -6,8 +6,38 @@ from models import (
     Car,
     Component,
     Movement,
-    CalibrationPoint
+    CalibrationPoint,
+    Motor,
+    Servo,
+    Sensor,
 )
+
+
+def component_details(component):
+
+    if isinstance(component, Motor):
+
+        return {
+            "pin_forward": component.pin_forward,
+            "pin_backward": component.pin_backward,
+            "pin_pwm": component.pin_pwm,
+        }
+
+    if isinstance(component, Servo):
+
+        return {
+            "pin_servo": component.pin_servo,
+        }
+
+    if isinstance(component, Sensor):
+
+        return {
+            "pin_trig": component.pin_trig,
+            "pin_echo": component.pin_echo,
+            "min_interval_ms": component.min_interval_ms,
+        }
+
+    return {}
 
 
 def main():
@@ -33,13 +63,12 @@ def main():
 
         print("\n--- МАШИНКИ ---")
 
-        cars = session.scalars(select(Car)).all()
+        for car in session.scalars(select(Car)).all():
 
-        for car in cars:
             print(
                 car.id,
                 car.name,
-                car.wheel_radius
+                car.wheel_radius,
             )
 
         print("\n--- КОМПОНЕНТЫ ---")
@@ -49,44 +78,38 @@ def main():
         ).all()
 
         for component in components:
+
             print(
                 f"ID: {component.id}; "
                 f"Тип: {component.type}; "
                 f"Название: {component.name}; "
-                f"Forward: {component.pin_forward}; "
-                f"Backward: {component.pin_backward}; "
-                f"PWM: {component.pin_pwm}; "
-                f"Trig: {component.pin_trig}; "
-                f"Echo: {component.pin_echo}; "
-                f"Servo: {getattr(component, 'pin_servo', None)}"
+                f"Параметры: {component_details(component)}"
             )
 
         print("\n--- ДВИЖЕНИЯ ---")
 
-        movements = session.scalars(select(Movement)).all()
+        for movement in session.scalars(select(Movement)).all():
 
-        for movement in movements:
             print(
                 movement.id,
                 movement.car_id,
                 movement.direction,
                 movement.speed,
-                movement.status
+                movement.status,
             )
 
         print("\n--- КАЛИБРОВКА ---")
 
-        calibration_points = session.scalars(
+        for point in session.scalars(
             select(CalibrationPoint)
-        ).all()
+        ).all():
 
-        for point in calibration_points:
             print(
                 point.id,
                 point.duty_percent,
                 point.speed,
                 point.surface,
-                point.battery_charge
+                point.battery_charge,
             )
 
 

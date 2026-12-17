@@ -2,7 +2,7 @@ import pytest
 
 import config
 from hardware.fake import FakeEngine
-from models.component import Component
+from models.motor import Motor
 from services.component_service import ComponentValidationError, _motor_side
 from services.motor_service import MotorService
 
@@ -52,7 +52,7 @@ def test_set_side_duty_bad_args(engine, side, direction):
 
 
 def test_motor_side_from_config():
-    assert _motor_side(Component(id=1, type="motor", name="M1")) == "left"
-    assert _motor_side(Component(id=4, type="motor", name="M4")) == "right"
+    assert _motor_side(Motor(id=1, name="M1")) == "left"
+    assert _motor_side(Motor(id=4, name="M4")) == "right"
     with pytest.raises(ComponentValidationError):
-        _motor_side(Component(id=99, type="motor", name="лишний"))
+        _motor_side(Motor(id=99, name="лишний"))

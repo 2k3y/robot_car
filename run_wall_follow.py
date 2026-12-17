@@ -2,6 +2,9 @@
 
 python run_wall_follow.py --sim --duration 10   # симуляция без железа
 python run_wall_follow.py --duration 10         # настоящее железо (Raspberry Pi), БД fastapi
+
+Внимание: без --sim не запускать, пока работает сервис API (uvicorn) —
+оба процесса возьмут одни и те же GPIO. Сначала остановите API.
 """
 
 import argparse

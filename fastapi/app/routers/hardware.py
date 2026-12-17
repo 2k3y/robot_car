@@ -60,6 +60,9 @@ def apply_motor_settings(runtime=Depends(get_runtime)):
     unknown = sorted(set(settings) - set(runtime.motor.motor_ids))
     if unknown:
         raise HTTPException(404, detail={'code': 'MOTOR_NOT_FOUND', 'message': f'В JSON указаны неизвестные моторы: {unknown}'})
+    # Во время движения (в т.ч. вдоль стены) таймеров моторов нет, проверяем явно
+    if runtime.movement.status() == 'MOVING':
+        raise HTTPException(409, detail={'code': 'MOTOR_BUSY', 'message': 'Идёт движение'})
     try:
         # Сервис сначала проверяет всю группу, затем запускает все указанные моторы.
         runtime.motor.run_many(settings)

@@ -54,6 +54,8 @@ class RunLogger:
                 round(right_duty, 1),
             ]
         )
+        # Строка сразу на диск: при падении лог не теряется
+        self.file.flush()
 
     def close(self):
         if not self.file.closed:

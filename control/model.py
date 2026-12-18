@@ -41,8 +41,19 @@ def predict(e: float, psi: float, delta: float) -> tuple[float, float]:
     return e_next, psi_next
 
 
+if not 0 < config.WALL_MAX_PSI <= math.pi / 2:
+    raise ValueError(
+        f"WALL_MAX_PSI={config.WALL_MAX_PSI} должен быть больше 0 и не более pi/2"
+    )
+
+
 def control(e: float, psi: float) -> float:
-    """Регулятор: далеко (e > 0) или курс от стены (psi > 0) -> delta < 0, к стене."""
+    """Регулятор: далеко (e > 0) или курс от стены (psi > 0) -> delta < 0, к стене.
+
+    Курс берём не больше WALL_MAX_PSI по модулю: рельеф стены и рывки датчика
+    дают ложные большие углы, а при настоящем большом угле датчик теряет стену.
+    """
+    psi = _clamp(psi, -config.WALL_MAX_PSI, config.WALL_MAX_PSI)
     return -(config.WALL_K1 * e + config.WALL_K2 * psi)
 
 

@@ -26,6 +26,14 @@ def estimate_psi(d: float, d_prev: float) -> float:
     return math.asin(_clamp((d - d_prev) / STEP_CM, -1.0, 1.0))
 
 
+def is_plausible(d: float, d_prev: float, steps: int = 1) -> bool:
+    """Мог ли замер получиться физически: за шаг вбок не больше STEP_CM (курс 90°).
+
+    Больший скачок — сбой датчика (эхо потеряно или отражение не от стены).
+    """
+    return abs(d - d_prev) <= STEP_CM * steps
+
+
 def predict(e: float, psi: float, delta: float) -> tuple[float, float]:
     """Прогноз (e, psi) на следующий шаг при команде delta."""
     e_next = e + STEP_CM * math.sin(psi)

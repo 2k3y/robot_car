@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import config
-from control.model import control, delta_to_duty, estimate_psi, predict
+from control.model import control, delta_to_duty, estimate_psi, is_plausible, predict
 from models.movement import Movement
 from services.motor_service import MotorBusyError
 from services.run_logger import RunLogger
@@ -173,8 +173,15 @@ class MovementService:
             logger.exception('Не удалось записать итог езды вдоль стены')
 
     def _wall_loop(self, started, duration_s, stop_event, run_log):
-        """Цикл с шагом MODEL_T_S. Возвращает (status, stop_reason)."""
-        k, d_prev = 0, None
+        """Цикл с шагом MODEL_T_S. Возвращает (status, stop_reason).
+
+        d_prev — последний хороший замер, steps — шагов с него. Сбойный замер
+        (скачок быстрее, чем машинка может ехать вбок, или дальше WALL_MAX_CM)
+        в курс не идёт: рулим только по ошибке расстояния от d_prev.
+        Через пропуск курс не считаем (psi = 0): какой из двух замеров верный,
+        неизвестно; со следующего шага курс снова по соседним замерам.
+        """
+        k, d_prev, steps, bad = 0, None, 1, 0
         while True:
             step_started = self._clock()
             t_s = step_started - started
@@ -183,22 +190,37 @@ class MovementService:
             if stop_event.is_set():
                 return 'STOPPED', 'USER'
             d = self.ultrasonic.distance_cm()
-            if not config.WALL_MIN_CM <= d <= config.WALL_MAX_CM:
+            # Слишком близко — стоп сразу; на первом замере сверять не с чем
+            if d < config.WALL_MIN_CM or (d_prev is None and d > config.WALL_MAX_CM):
                 logger.warning('Стена потеряна: %.1f см (допустимо %s..%s), стоп',
                                d, config.WALL_MIN_CM, config.WALL_MAX_CM)
                 return 'STOPPED', 'WALL_LOST'
-            e, psi, delta = self._wall_command(d, d_prev)
+            ok = d_prev is None or (d <= config.WALL_MAX_CM and is_plausible(d, d_prev, steps))
+            if ok:
+                bad = 0
+                e, psi, delta = self._wall_command(d, d_prev if steps == 1 else None)
+            else:
+                bad += 1
+                if bad >= config.WALL_MAX_BAD_READINGS:
+                    logger.warning('Сбойных замеров подряд: %s (последний %.1f см), стоп', bad, d)
+                    return 'STOPPED', 'WALL_LOST'
+                e, psi = d_prev - config.WALL_TARGET_CM, 0.0
+                delta = control(e, psi)
             duties = self._apply_wall_duty(delta, stop_event)
             if duties is None:
                 return 'STOPPED', 'USER'
             e_pred, _ = predict(e, psi, delta)
             change = 0.0 if d_prev is None else d - d_prev
-            run_log.log(k, t_s, d, e, change, psi, delta, e_pred, *duties)
-            k, d_prev = k + 1, d
+            run_log.log(k, t_s, d, e, change, psi, delta, e_pred, *duties, sensor_ok=ok)
+            k += 1
+            if ok:
+                d_prev, steps = d, 1
+            else:
+                steps += 1
             self._wait_step(step_started)
 
     def _wall_command(self, d, d_prev):
-        """Ошибка, курс и команда поворота по замеру. На первом шаге курс 0."""
+        """Ошибка, курс и команда поворота по замеру. Без d_prev курс 0."""
         e = d - config.WALL_TARGET_CM
         psi = 0.0 if d_prev is None else estimate_psi(d, d_prev)
         return e, psi, control(e, psi)

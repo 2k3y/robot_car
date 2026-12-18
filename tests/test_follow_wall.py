@@ -153,6 +153,73 @@ def test_motor_busy_when_motors_running(make_movement):
         service.motor_service.stop()
 
 
+class SeqUltrasonic:
+    """Отдаёт замеры по списку, потом повторяет последний."""
+
+    def __init__(self, values):
+        self.values = list(values)
+        self.i = 0
+
+    def distance_cm(self):
+        value = self.values[min(self.i, len(self.values) - 1)]
+        self.i += 1
+        return value
+
+
+def test_single_jump_is_ignored(make_movement, engine):
+    # Скачок 24 -> 59.5 -> 22.8 из реального лога wall_20261218_193640
+    service, _ = make_movement(SeqUltrasonic([25, 25, 24, 59.5, 59.5, 22.8, 23, 23]))
+    result = run_to_end(service, 1)
+    rows = read_rows(service.last_log_path)
+    assert result.status == "DONE"
+    assert "".join(r["sensor_ok"] for r in rows[:8]) == "11100111"
+    for r in rows[3:5]:
+        assert float(r["psi"]) == 0.0
+        # руль только по ошибке расстояния от последнего хорошего замера (24 см)
+        assert float(r["delta"]) == pytest.approx(
+            -config.WALL_K1 * (24 - config.WALL_TARGET_CM)
+        )
+    # первый хороший замер после сбоя: курс не считаем, потом снова по соседним
+    assert float(rows[5]["psi"]) == 0.0
+    assert float(rows[6]["psi"]) == pytest.approx(
+        movement_module.estimate_psi(23, 22.8), abs=1e-4
+    )
+    for r in rows:
+        assert config.MIN_DUTY_PERCENT < float(r["left_duty"]) < config.MAX_DUTY_PERCENT
+        assert (
+            config.MIN_DUTY_PERCENT < float(r["right_duty"]) < config.MAX_DUTY_PERCENT
+        )
+
+
+def test_reading_after_gap_gives_zero_psi(make_movement, engine):
+    # Ложное 45 держится: через 4 шага сдвиг 20 см уже допустим, но угол не 90°
+    service, _ = make_movement(SeqUltrasonic([25, 25, 45]))
+    run_to_end(service, 1)
+    rows = read_rows(service.last_log_path)
+    assert "".join(r["sensor_ok"] for r in rows[:6]) == "110001"
+    assert float(rows[5]["psi"]) == 0.0
+    assert max(abs(float(r["psi"])) for r in rows) < 0.01
+
+
+@pytest.mark.parametrize("far", [60.0, config.WALL_MAX_CM + 5])
+def test_stops_after_bad_readings_in_a_row(make_movement, engine, far):
+    service, _ = make_movement(SeqUltrasonic([25, 25, far]))
+    result = run_to_end(service, 5)
+    rows = read_rows(service.last_log_path)
+    assert (result.status, result.stop_reason) == ("STOPPED", "WALL_LOST")
+    # 2 хороших шага + (WALL_MAX_BAD_READINGS - 1) сбойных, на следующем — стоп
+    assert len(rows) == 2 + config.WALL_MAX_BAD_READINGS - 1
+    assert all(r["sensor_ok"] == "0" for r in rows[2:])
+    assert engine.calls[-1] == ("stop", None)
+
+
+def test_too_close_stops_at_once(make_movement, engine):
+    service, _ = make_movement(SeqUltrasonic([25, 25, config.WALL_MIN_CM - 1]))
+    result = run_to_end(service, 5)
+    assert (result.status, result.stop_reason) == ("STOPPED", "WALL_LOST")
+    assert len(read_rows(service.last_log_path)) == 2
+
+
 class BrokenUltrasonic:
     def distance_cm(self):
         raise OSError("датчик отвалился")

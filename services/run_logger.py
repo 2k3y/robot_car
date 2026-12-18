@@ -17,6 +17,7 @@ class RunLogger:
         "e_pred",
         "left_duty",
         "right_duty",
+        "sensor_ok",
     ]
 
     def __init__(self, path):
@@ -39,6 +40,7 @@ class RunLogger:
         e_pred,
         left_duty,
         right_duty,
+        sensor_ok=True,
     ):
         self.writer.writerow(
             [
@@ -52,6 +54,7 @@ class RunLogger:
                 round(e_pred, 1),
                 round(left_duty, 1),
                 round(right_duty, 1),
+                int(sensor_ok),
             ]
         )
         # Строка сразу на диск: при падении лог не теряется

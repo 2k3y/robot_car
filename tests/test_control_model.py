@@ -31,6 +31,15 @@ def test_control_sign():
     assert model.control(0.0, 0.0) == 0
 
 
+def test_control_limits_psi():
+    limit = config.WALL_MAX_PSI
+    # скачок 24.3 -> 28.4 из лога wall_run27 дал psi 0.98: учитываем только предел
+    assert model.control(3.4, 0.98) == pytest.approx(model.control(3.4, limit))
+    assert model.control(0.0, -1.4) == pytest.approx(model.control(0.0, -limit))
+    # малые углы не меняются
+    assert model.control(0.0, 0.1) == pytest.approx(-config.WALL_K2 * 0.1)
+
+
 def test_delta_to_duty_symmetric():
     left, right = model.delta_to_duty(0.05)
     assert left - config.WALL_BASE_LEFT == pytest.approx(config.WALL_BASE_RIGHT - right)

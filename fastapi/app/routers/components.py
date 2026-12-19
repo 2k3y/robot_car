@@ -122,11 +122,17 @@ def to_entity(payload: ComponentCreate):
     "",
     response_model=ComponentOut,
     status_code=201,
+    summary="Добавить компонент",
+    responses={
+        400: {"description": "Неверные поля для этого типа компонента."},
+        409: {"description": "Пин уже занят другим компонентом."},
+    },
 )
 def add_component(
     payload: ComponentCreate,
     session: Session = Depends(get_session),
 ):
+    """Мотор, серво или датчик. Тип задаёт поле `type`, от него зависят остальные поля."""
 
     try:
         return service(session).add(
@@ -145,10 +151,12 @@ def add_component(
 @router.get(
     "",
     response_model=list[ComponentOut],
+    summary="Список компонентов",
 )
 def list_components(
     session: Session = Depends(get_session),
 ):
+    """Все компоненты из БД с их пинами."""
 
     return service(session).list()
 
@@ -156,12 +164,19 @@ def list_components(
 @router.patch(
     "/{component_id}",
     response_model=ComponentOut,
+    summary="Изменить компонент",
+    responses={
+        400: {"description": "Неверные поля для этого типа компонента."},
+        409: {"description": "Пин уже занят другим компонентом."},
+        404: {"description": "Компонента с таким номером нет."},
+    },
 )
 def update_component(
     component_id: int,
     payload: ComponentPatch,
     session: Session = Depends(get_session),
 ):
+    """Меняет только переданные поля. Новые пины начнут работать после перезапуска API."""
 
     try:
         return service(session).update(

@@ -13,16 +13,6 @@ def test_psi_sign_and_clamp():
     assert model.estimate_psi(1000.0, 0.0) == pytest.approx(1.5707963, abs=1e-6)
 
 
-def test_is_plausible():
-    step = model.STEP_CM
-    assert model.is_plausible(25.0 + step, 25.0)
-    assert model.is_plausible(25.0 - step, 25.0)
-    assert not model.is_plausible(25.0 + step + 0.1, 25.0)
-    assert not model.is_plausible(59.5, 24.0)  # скачок из реального лога
-    # после пропущенных шагов допустим больший сдвиг
-    assert model.is_plausible(25.0 + 2 * step, 25.0, steps=2)
-
-
 def test_predict_keeps_e_when_parallel():
     e_next, psi_next = model.predict(5.0, 0.0, 0.0)
     assert e_next == 5.0

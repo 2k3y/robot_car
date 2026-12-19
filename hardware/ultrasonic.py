@@ -5,9 +5,10 @@ class GpioUltrasonic:
     def __init__(self, trigger, echo, queue_len=None):
         from gpiozero import DistanceSensor
 
-        # Медиана из queue_len замеров (по ~0.06 с): меньше — меньше задержка.
-        # Выбросы отбрасывает езда вдоль стены (control.model.is_plausible).
-        queue_len = config.ULTRASONIC_QUEUE_LEN if queue_len is None else queue_len
+        # Датчик отдаёт медиану последних queue_len замеров (новый замер раз в ~0,06 с).
+        # Чем меньше queue_len, тем меньше задержка. Выбросы отбрасывает езда вдоль стены.
+        if queue_len is None:
+            queue_len = config.ULTRASONIC_QUEUE_LEN
         if not isinstance(queue_len, int) or queue_len < 1:
             raise ValueError(
                 f"ULTRASONIC_QUEUE_LEN должен быть целым >= 1, получено {queue_len!r}"

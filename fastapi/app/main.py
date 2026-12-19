@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from app.database import Base, engine, SessionLocal
 from app.routers import movements, hardware, calibration, components
+from app.docs import TAGS
 from models import Car, Component, Movement, CalibrationPoint
 from repositories.component_repository import ComponentRepository
 from repositories.movement_repository import MovementRepository
@@ -72,12 +73,18 @@ async def lifespan(app: FastAPI):
                 if sensor is not None: sensor.close()
             except Exception: pass
 
-app = FastAPI(title='Robot Car API', description='L3 HTTP API; L2 movement/calibration services; L1 hardware services.', version='2.1.0', lifespan=lifespan)
+API_DESCRIPTION = (
+    'Управление машинкой на Raspberry Pi: 4 мотора, ультразвуковой датчик на серво.\n\n'
+    'Запросы движения отвечают сразу (202), само движение идёт в фоне; '
+    'одновременно может идти только одно. Если железо не запустилось, '
+    'запросы к нему отвечают 503, а БД и компоненты остаются доступны.'
+)
+app = FastAPI(title='Robot Car API', description=API_DESCRIPTION, version='2.1.0', openapi_tags=TAGS, lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_credentials=False, allow_methods=['*'], allow_headers=['*'])
 app.include_router(movements.router)
 app.include_router(hardware.router)
 app.include_router(calibration.router)
 app.include_router(components.router)
 
-@app.get('/', tags=['root'])
+@app.get('/', tags=['root'], summary='Проверка, что API работает')
 def root(): return {'name':'Robot Car API','docs':'/docs'}
